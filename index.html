@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>毛球财务台账</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230f766e'/%3E%3Ctext x='50' y='72' font-size='56' text-anchor='middle'%3E%F0%9F%90%BE%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css?v=20251123-9">
+</head>
+<body>
+
+<!-- ===================== 登录页 ===================== -->
+<div id="loginView" class="login-wrap">
+  <div class="login-card">
+    <div class="login-logo">🐾</div>
+    <h1 id="loginTitle">毛球财务台账</h1>
+    <p class="login-sub">团队内部财务与报销系统</p>
+
+    <label class="field">
+      <span>访问口令</span>
+      <input id="passInput" type="password" inputmode="text" autocomplete="current-password"
+             placeholder="请输入团队访问口令" autofocus>
+    </label>
+    <label class="check-row">
+      <input id="rememberPass" type="checkbox" checked>
+      <span>在这台设备上记住（下次免输）</span>
+    </label>
+
+    <button id="loginBtn" class="btn primary block">进入系统</button>
+    <p id="loginError" class="login-error" hidden></p>
+    <p id="demoHint" class="login-tip" hidden>
+      ⓘ 当前是<b>本地演示模式</b>（还没有连接云端数据库）。<br>
+      演示口令：<code>maoqiu2026</code>，数据只存在本机浏览器。<br>
+      配置方法见项目里的《部署说明》。
+    </p>
+  </div>
+</div>
+
+<!-- ===================== 主应用 ===================== -->
+<div id="appView" class="app" hidden>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand">🐾 <b id="brandName">毛球财务台账</b></span>
+      <span id="cloudBadge" class="badge-mode" title="数据存储位置"></span>
+    </div>
+    <div class="topbar-right">
+      <button class="icon-btn" id="syncBtn" title="刷新数据">⟳</button>
+      <button class="icon-btn" id="settingsBtn" title="设置">⚙</button>
+      <button class="icon-btn" id="logoutBtn" title="退出">⏻</button>
+    </div>
+  </header>
+
+  <!-- 电脑端页签 -->
+  <nav id="desktopTabs" class="tabs desktop-only">
+    <button class="tab active" data-tab="overview">总览</button>
+    <button class="tab" data-tab="reimb">报销登记</button>
+    <button class="tab" data-tab="expense">支出明细</button>
+    <button class="tab" data-tab="income">收款转款</button>
+    <button class="tab" data-tab="trips">团期管理</button>
+  </nav>
+
+  <main id="viewRoot" class="view-root"></main>
+
+  <!-- 手机端底部导航 -->
+  <nav id="mobileTabs" class="bottom-tabs mobile-only">
+    <button class="mtab active" data-tab="home"><i>🏠</i><span>首页</span></button>
+    <button class="mtab" data-tab="new"><i>➕</i><span>报账</span></button>
+    <button class="mtab" data-tab="mine"><i>📋</i><span>我的</span></button>
+    <button class="mtab" data-tab="stats"><i>📊</i><span>统计</span></button>
+  </nav>
+</div>
+
+<script src="js/config.js?v=20251123-9"></script>
+<script src="js/api.js?v=20251123-9"></script>
+<script src="js/common.js?v=20251123-9"></script>
+<script src="js/mobile.js?v=20251123-9"></script>
+<script src="js/desktop.js?v=20251123-9"></script>
+<script src="js/app.js?v=20251123-9"></script>
+</body>
+</html>
