@@ -2112,6 +2112,7 @@ function route(s,d,t,f,u){
  const r=roster(s,d),steps=[]
  function step(k,label){
   let id=r[k];check(id,'尚未安排'+roles[k]+'，请先选岗')
+  check(s.users.some(person=>person.id===id),'该岗位未获访问授权，请先调整排班')
   check(id!==u&&!steps.some(x=>x.id===id),'岗位冲突，请先调整本期排班')
   steps.push({id,label})
  }
@@ -2166,22 +2167,24 @@ function apply(s,p,u,clock=new Date()){
 
 const $=s=>document.querySelector(s),root=$('#root'),html=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const cloud=location.hostname==='mraderson.github.io',endpoint=cloud?'https://yymphsncljmqeayrhnnu.supabase.co/functions/v1/mq-workbench':''
-let s,token='',demoUser='a',page='home',timer,selected='',busy=false,blob='',parent='',config
+let getCode,s,demoUser='a',page='home',timer,selected='',busy=false,blob='',parent='',config
 let display=id=>html(s.users.find(a=>a.id===id)?.name||'未排班'),curr=a=>a.status==='待处理'?a.steps[a.at]:null,queue=()=>s.items.filter(a=>curr(a)?.id===s.me)
 const fmt=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}),btn=(k,t,c='')=>'<button type="button" data-k="'+html(k)+'" class="'+c+'">'+t+'</button>'
 function toast(t){clearTimeout(timer);$('#msg').textContent=t;timer=setTimeout(()=>$('#msg').textContent='',4300)}
 async function req(p){
  if(window.mqOffline)return window.mqOffline(p,demoUser)
- let r=await fetch(endpoint+'/api',{method:'POST',headers:{'content-type':'application/json',...(cloud?{'x-mq-session':token}:{'x-demo':demoUser})},body:JSON.stringify(p)})
- let j=await r.json();if(!r.ok||j.error)throw Error(j.error||'服务不可用，请重新打开');if(j.session)token=j.session;return j
+ if(cloud)p={...p,code:await getCode()}
+ let r=await fetch(endpoint+'/api',{method:'POST',headers:{'content-type':'application/json',...(cloud?{}:{'x-demo':demoUser})},body:JSON.stringify(p)})
+ let j=await r.json();if(cloud&&[401,403].includes(r.status)){s=null;root.textContent="当前账号没有访问权限，请联系钉钉管理员";$("nav").replaceChildren();$("#user").replaceChildren()}if(!r.ok||j.error)throw Error(j.error||'服务不可用，请重新打开');return j
 }
 async function boot(){
  try{
- config=window.mqOffline?{demo:true}:await (await fetch(endpoint+'/config')).json()
+ if(cloud&&!/DingTalk/i.test(navigator.userAgent))throw Error('仅限从钉钉企业工作台进入')
+ config=window.mqOffline?{demo:true}:await (await fetch(endpoint+'/config',{signal:AbortSignal.timeout(12000)})).json()
  if(!config.corpId) throw Error('等候管理员完成钉钉授权配置'); if(!config.demo){
- const dd=await new Promise((ok,no)=>{let script=document.createElement('script');script.src='https://g.alicdn.com/dingding/dingtalk-jsapi/3.0.12/dingtalk.open.js';script.onload=()=>ok(window.dd);script.onerror=()=>no(Error('钉钉组件加载失败'));document.head.append(script)})
- let code=await new Promise((ok,no)=>{let fail=()=>no(Error('请从钉钉企业工作台打开应用'));let success=r=>ok(r.code||r.authCode);setTimeout(fail,14000);dd.ready(()=>{if(dd.runtime?.permission?.requestAuthCode)dd.runtime.permission.requestAuthCode({corpId:config.corpId,onSuccess:success,onFail:fail});else dd.requestAuthCode({corpId:config.corpId,success,fail})})})
- s=await req({op:'login',code})
+ const dd=await new Promise((ok,no)=>{let script=document.createElement('script');setTimeout(()=>no(Error('钉钉组件加载超时，请检查网络')),12000);script.src='https://g.alicdn.com/dingding/dingtalk-jsapi/3.0.12/dingtalk.open.js';script.onload=()=>ok(window.dd);script.onerror=()=>no(Error('钉钉组件加载失败'));document.head.append(script)})
+ getCode=()=>new Promise((ok,no)=>{let fail=()=>no(Error('请从钉钉企业工作台打开应用'));let success=r=>ok(r.code||r.authCode);setTimeout(fail,14000);dd.ready(()=>{if(dd.runtime?.permission?.requestAuthCode)dd.runtime.permission.requestAuthCode({corpId:config.corpId,onSuccess:success,onFail:fail});else dd.requestAuthCode({corpId:config.corpId,success,fail})})})
+ s=await req({op:'login'})
  }else s=await req({op:'read'})
  show(['inbox','mine'].includes(new URLSearchParams(location.search).get('tab'))?new URLSearchParams(location.search).get('tab'):'home')
  }catch(e){root.innerHTML='<div class="panel"><h2>暂时无法进入工作台</h2>'+html(e.message)+'<p class="hint">请确认已从毛球组织进入，且服务已部署、账号已授权。</p>'+btn('reload','重新连接')+'</div>'}
@@ -2196,6 +2199,7 @@ function show(dest,body){
  let intro=s.demo?'<div class="row demo"><span>模拟体验 · 不写入原账</span><select id="switch" aria-label="模拟身份">'+s.users.map(a=>'<option value="'+a.id+'" '+(s.me===a.id?'selected':'')+'>模拟成员 '+display(a.id)+'</option>').join('')+'</select></div>':''
  if(dest==='home')body='<div class="hero"><small>'+s.day+'　/　眉山 · 乐山</small><div class="row"><div><strong>'+q.length+'</strong>　待我审批</div>'+btn('inbox','查看待办 →')+'</div><small>财务轮值　'+display(r.finance)+'　　 当月审批　'+display(r.approve)+'</small></div><h2>发起业务</h2><div class="grid">'+buttons()+'</div><h2>最近动态</h2>'+cards(s.items.slice(0,4))
  if(dest==='mine'||dest==='inbox')body='<h1 class="bar">'+(dest==='mine'?'我发起的':'待我审批')+'</h1>'+cards(dest==='mine'?s.items.filter(a=>a.owner===s.me):q)+(dest==='inbox'?'<h2>我已处理</h2>'+cards(s.items.filter(a=>a.history.slice(1).some(h=>h.u===s.me)&&a.owner!==s.me)):'')
+ if(dest==='home'&&s.candidates)body+='<h2>成员访问授权</h2>'+s.candidates.filter(a=>a.id!==s.me).map(a=>'<div class="panel row">'+html(a.name)+' · '+html(a.id)+ (s.users.some(b=>b.id===a.id)?btn('deny:'+a.id,'撤销访问'):btn('grant:'+a.id,'批准访问'))+'</div>').join('')
  root.innerHTML=intro+body;window.scrollTo(0,0)
 }
 const bar=t=>'<div class="bar"><h1>'+t+'</h1>'+btn('home','返回工作台','back')+'</div>'
@@ -2252,6 +2256,11 @@ async function run(action){if(busy)return;busy=true;try{await action()}catch(e){
 document.addEventListener('click',e=>{
  let v=e.target.closest('[data-k]')?.dataset.k;if(!v)return
  run(async()=>{let [k,id]=v.split(':');if(k==='reload')return location.reload()
+ if(k==='grant'||k==='deny'){
+ const person=s.candidates.find(a=>a.id===id)
+ if(confirm((k==='grant'?'批准访问':'撤销访问')+' · '+person.name+' ('+id+')？')){
+ s=await req({op:'access',target:id,allow:k==='grant'});show('home')
+ }return}
  if(k==='other')return start(id,null,true);if(k==='start')return start(id)
  if(k==='redo'){let old=s.items.find(a=>a.id===id);return start(old.type,old)}
  if(k==='detail')return detail(id)
