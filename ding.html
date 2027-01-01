@@ -2147,12 +2147,13 @@ function apply(s,p,u,clock=new Date()){
    if(h==='month')check(/^\d{4}-(0[1-9]|1[0-2])$/.test(v),'月份不正确')
    f[k]=v
   }
+  if(['income','trip'].includes(p.type))f.tripId=String(p.data.tripId||'')
   if(p.type==='income'){
    check(+f.amount>0,'收入须大于零')
    check(!s.items.some(a=>a.type==='income'&&a.data.voucher===f.voucher&&!['已退回','已撤回'].includes(a.status)),'凭证编号重复')
   }
   if(p.type==='expense')check(+f.amount>0&&(f.kind!=='客户退款'||f.notes),'金额须大于零，退款须有原单依据')
-  if(p.type==='trip')check(!s.items.some(a=>a.type==='trip'&&!['已退回','已撤回'].includes(a.status)&&a.data.trip===f.trip),'该团号已有结算')
+  if(p.type==='trip')check(!s.items.some(a=>a.type==='trip'&&!['已退回','已撤回'].includes(a.status)&&(a.data.tripId&&f.tripId?a.data.tripId===f.tripId:a.data.trip===f.trip)),'该团号已有结算')
   check(p.rev===s.rev&&p.day===d,'日期或排班已变更，请刷新后再提交')
   if(p.parent)check(s.items.some(a=>a.id===p.parent&&a.owner===u&&a.type===p.type&&a.status==='已退回')&&!s.items.some(a=>a.parent===p.parent),'原申请已重提或不可用')
   check(typeof p.id==='string'&&/^[a-z0-9-]{12,50}$/i.test(p.id)&&!s.items.some(a=>a.id===p.id),'重复申请')
@@ -2169,6 +2170,19 @@ function apply(s,p,u,clock=new Date()){
   else{check(p.op==='pass','无效操作');let why=blocked(a.type,a.data);check(!why,why+'，请退回补正');label=x.label+' · 通过';if(++a.at===a.steps.length)a.status='已通过'}
  }
  a.history.push({now,u,label,note});return a
+}
+
+function matchTrip(rows,day){
+ if(!day)return ''
+ const matches=rows.filter(t=>!t.archived&&t.start_date&&t.start_date<=day&&day<=(t.end_date||t.start_date))
+ return matches.length===1?matches[0].id:''
+}
+function totalsForTrip({incomes,expenses,reimbursements}){
+ const sum=list=>list.reduce((v,x)=>v+Math.round(Number(x.amount)*100),0)
+ const income=sum(incomes),expense=sum(expenses)
+ const approved=reimbursements.filter(x=>['已批准','已报销'].includes(x.status))
+ const linked=approved.filter(r=>r.invoice_no?.trim()&&expenses.some(e=>e.reimb_no?.trim()===r.invoice_no.trim()))
+ return {income,expense,balance:income-expense,reimb:sum(approved),linked:sum(linked),pending:sum(reimbursements.filter(x=>['待审批','审批中'].includes(x.status)))}
 }
 
 const $=s=>document.querySelector(s),root=$('#root'),html=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -2203,7 +2217,7 @@ function show(dest,body){
  $('#user').innerHTML=display(s.me)+btn('refresh','刷新','mini')
  $('nav').innerHTML=Object.entries({home:'财务首页',inbox:'待我审批 '+q.length,mine:'我发起的',plan:'审批设置'}).map(([k,v])=>btn(k,v,k===dest?'active':'')).join('')
  let intro=s.demo?'<div class="row demo"><span>模拟体验 · 不写入原账</span><select id="switch" aria-label="模拟身份">'+s.users.map(a=>'<option value="'+a.id+'" '+(s.me===a.id?'selected':'')+'>模拟成员 '+display(a.id)+'</option>').join('')+'</select></div>':''
- if(dest==='home')body='<div class="hero"><small>'+s.day+'　/　眉山 · 乐山</small><div class="row"><div><strong>'+q.length+'</strong>　待我审批</div>'+btn('inbox','查看待办 →')+'</div><small>财务轮值　'+display(r.finance)+'　　 当月审批　'+display(r.approve)+'</small></div><h2>财务办理</h2><div class="grid">'+buttons()+btn('ledger','<span class="icon">▤</span>财务看板<small>团期结余 · 凭证查询</small>','tile')+'</div><h2>最近动态</h2>'+cards(s.items.slice(0,4))
+ if(dest==='home')body='<div class="hero"><small>'+s.day+'　/　眉山 · 乐山</small><div class="row"><div><strong>'+q.length+'</strong>　待我审批</div>'+btn('inbox','查看待办 →')+'</div><small>财务轮值　'+display(r.finance)+'　　 当月审批　'+display(r.approve)+'</small></div><div class="panel row"><b>按团期查账</b>'+btn('board','团期看板 →','primary')+'</div><h2>财务办理</h2><div class="grid">'+buttons()+btn('ledger','<span class="icon">▤</span>财务看板<small>团期结余 · 凭证查询</small>','tile')+'</div><h2>最近动态</h2>'+cards(s.items.slice(0,4))
  if(dest==='mine'||dest==='inbox')body='<h1 class="bar">'+(dest==='mine'?'我发起的':'待我审批')+'</h1>'+cards(dest==='mine'?s.items.filter(a=>a.owner===s.me):q)+(dest==='inbox'?'<h2>我已处理</h2>'+cards(s.items.filter(a=>a.history.slice(1).some(h=>h.u===s.me)&&a.owner!==s.me)):'')
  if(dest==='home'&&s.candidates)body+='<div class="panel row"><b>财务成员 · '+s.users.length+' / 4</b>'+btn('members','管理授权','mini')+'</div>'
  root.innerHTML=intro+body;window.scrollTo(0,0)
@@ -2211,7 +2225,8 @@ function show(dest,body){
 const bar=t=>'<div class="bar"><h1>'+t+'</h1>'+btn('home','返回财务首页','back')+'</div>'
 function control([k,n,h,opt],data){
  let val=data[k]??(k==='date'?s.day:''),attrs=' name="'+k+'" '+(opt?'':'required')+' ',input=''
- if(Array.isArray(h))input='<select'+attrs+'>'+h.map(v=>'<option '+(v===val?'selected':'')+'>'+v+'</option>').join('')+'</select>'
+ if(k==='trip')input='<select name="tripId" required id="newTrip"></select>'
+ else if(Array.isArray(h))input='<select'+attrs+'>'+h.map(v=>'<option '+(v===val?'selected':'')+'>'+v+'</option>').join('')+'</select>'
  else if(['todo','proof','notes'].includes(k))input='<textarea'+attrs+' maxlength="1000" placeholder="'+html(h)+'">'+html(val)+'</textarea>'
  else input='<input'+attrs+'value="'+html(val)+'" '+(['money','diff'].includes(h)?'type="number" inputmode="decimal" step="0.01" '+(h==='money'?'min="0"':'')+' placeholder="0.00"':h==='date'||h==='month'?'type="'+h+'"':'maxlength="200" placeholder="'+html(h)+'" '+(k==='trip'?'list="trips"':''))+'>'
  return '<label class="'+(['amount','todo','notes','proof','reason'].includes(k)?'big':'')+'">'+n+(opt?' · 选填':'')+input+'</label>'
@@ -2226,11 +2241,50 @@ function checkPath(){
  }catch(e){$('#path').textContent=e.message;form.querySelector('button[type=submit]').disabled=true}
  if($('#net'))$('#net').textContent='收支差额　¥ '+((Math.round(f.income*100)-Math.round(f.refund*100)-Math.round(f.cost*100))/100).toFixed(2)
 }
-function nativeExpense(){
+let activeTrip=''
+function tripChoice(id='',general=false){
+ return '<option value="">请选择团期</option>'+(general?'<option value="general">日常经营 · 不关联团期</option>':'')+(s.tripRows||[]).map(t=>'<option value="'+html(t.id)+'" '+(id===t.id?'selected':'')+'>'+html(t.name)+' · '+html(t.start_date||'日期未定')+' '+html(t.end_date||'')+'</option>').join('')
+}
+function setupTripChoice(el,date,id,general){
+ if(!el)return
+ const rows=s.tripRows||[]
+ el.innerHTML=tripChoice(id,general)
+ let manual=!!id
+ if(id==='general'&&general)el.value=id
+ const tip=document.createElement('small');el.after(tip)
+ function update(){
+  if(!manual)el.value=matchTrip(rows,date.value)
+  tip.textContent=!rows.length?'暂无可选团期，请先在原财务系统创建团期':manual?'已手选，修改日期不会覆盖':el.value?'按日期唯一匹配，可改选':'未匹配到唯一团期，请手动选择'
+ }
+ el.onchange=()=>{manual=!!el.value;update()}
+ date.onchange=update;update()
+}
+async function tripBoard(id){
+ const rows=s.tripRows||[]
+ activeTrip=rows.some(t=>t.id===id)?id:rows[0]?.id||''
+ const head=bar('团期看板')+'<div class="panel"><label>查看团期<select id="boardTrip">'+tripChoice(activeTrip)+'</select></label></div>'
+ if(!activeTrip)return show('board',head+'<div class="panel">暂无可用团期，请先在原财务系统创建。</div>')
+ const t=rows.find(t=>t.id===activeTrip)
+ const filtered=s.items.filter(a=>a.data.tripId===activeTrip)
+ const quick='<div class="pair">'+btn('fromTrip:expense','本团报销','primary')+btn('fromTrip:income','本团收款','primary')+'</div>'+btn('fromTrip:pay','本团付款或退款','mini')
+ let body=head+quick
+ if(s.me===s.admin||[roster(s,s.day).finance,roster(s,s.day).approve].includes(s.me)){
+ const data=await req({op:'tripLedger',tripId:activeTrip})
+ const m=totalsForTrip(data),money=n=>'¥ '+(n/100).toFixed(2)
+ const line=(k,v)=>'<p class="row">'+k+'<b>'+money(v)+'</b></p>'
+ const list=(title,rows)=>'<details class="panel"><summary>'+title+' · '+rows.length+' 笔</summary>'+rows.map(a=>'<p class="row"><span>'+html(a.title)+'<br><small>'+html(a.day)+'　'+html(a.status||'')+'</small></span><b>'+money(Math.round(Number(a.amount)*100))+'</b></p>').join('')+'</details>'
+ body+='<div class="hero"><small>'+html(t.name)+' · 账面结余</small><h2>'+money(m.balance)+'</h2>'+line('净收款',m.income)+line('已记支出（含垫付）',m.expense)+'</div><div class="panel">'+line('已批准及已报销',m.reimb)+line('其中已关联支出',m.linked)+'<small>结余只扣支出明细。未关联的历史报销请核对后再入账。待审批和未付款申请不计入收支。</small></div>'+list('收款与退款',data.incomes)+list('支出明细',data.expenses)+list('报销台账',data.reimbursements)
+ }else body+='<p class="hint">仅展示你可见的申请。全团账目由主管理员、当月财务及审批人查看。</p>'
+ show('board',body+'<h2>本人可见的团期申请</h2>'+cards(filtered))
+}
+
+function nativeExpense(pre=''){
  const MQ=window.MQ,id=crypto.randomUUID(),rev=s.rev,day=s.day,me=s.me
  MQ.store.data.trips=s.tripRows||[]
  MQ.ding={name:s.users.find(v=>v.id===me).name,photo,async submit(row){
    if(me!==s.me)throw Error('身份变化，请重新打开')
+   if(!row.trip_id)throw Error('请选择所属团期或日常经营')
+   if(row.trip_id==='general')row.trip_id=''
    const data={kind:'个人报销',date:row.expense_date,reason:row.summary,amount:String(row.amount),category:row.category,dept:row.dept||'其他',pay:row.pay_method,invoice:row.invoice_type||'无票',notes:row.note||'',invoiceNo:row.invoice_no||'',tripId:row.trip_id||'',trip:row.trip_id?MQ.store.tripName(row.trip_id):''}
    s=await req({op:'create',id,day,rev,type:'expense',data,image:row.evidence_url})
    await detail(id)
@@ -2239,13 +2293,23 @@ function nativeExpense(){
  try{path=route(s,day,'expense',{},me).map(x=>x.label+' · '+display(x.id)).join(' → ')}catch(e){path=html(e.message)}
  show('native',bar('支出报销')+'<div class="route">'+path+'</div>'+btn('other:expense','退款或供应商付款','mini')+'<div id="legacy"></div>')
  MQ.mobile.mount($('#legacy'),'new')
+ const el=$('#m-trip'),date=$('#m-exp-date')
+ if(el&&date){
+ const block=document.createElement('div');block.className='panel'
+ $('#legacy .m-quick').before(block)
+ block.append(date.closest('label'),el.closest('label'))
+ setupTripChoice(el,date,pre,true)
+ if($('#legacy .m-form-head .muted'))$('#legacy .m-form-head .muted').textContent='先确认费用日期和所属团期'
+ }
 }
-function start(t,old,other=false){
- if(t==='expense'&&!old&&!other&&window.MQ?.mobile)return nativeExpense()
+function start(t,old,other=false,pre=''){
+ if(t==='expense'&&!old&&!other&&window.MQ?.mobile)return nativeExpense(pre)
  selected=t;parent=old?.id||'';blob=''
  let [n,,,defs]=types[t],fields=defs.map(f=>f[0]==='tripId'?'':control(f,old?.data||{}))
  let extra=t==='expense'?'<details><summary>更多信息 · 部门、票据与付款方式</summary><div class="fields">'+fields.splice(6).join('')+'</div></details>':''
  show('new',bar(n)+'<form id="new" class="panel"><div class="row"><b>'+display(s.me)+' 发起</b><small>'+s.day+'</small></div><br><div class="fields">'+fields.join('')+'</div>'+extra+'<datalist id="trips">'+(s.trips||[]).map(v=>'<option value="'+html(v)+'"></option>').join('')+'</datalist>'+(t==='trip'?'<p id="net" class="route"></p>':'')+'<label class="wide">凭证照片 · 选填<input type="file" id="file" accept="image/jpeg,image/png,image/webp"></label><p class="hint" id="picture">'+(old?.receipt?'请重新附上需要的凭证。':'请遮盖无关个人信息，勿上传验证码。')+'</p><div class="route" id="path"></div><button type="submit" class="primary full">提交申请</button></form>')
+ if(other&&!old&&$('#new [name=kind]'))$('#new [name=kind]').value='供应商付款'
+ if($('#newTrip'))setupTripChoice($('#newTrip'),$('#new [name=date]'),old?.data.tripId||pre,t==='expense')
  checkPath()
 }
 async function detail(id){
@@ -2268,6 +2332,8 @@ async function run(action){if(busy)return;busy=true;try{await action()}catch(e){
 document.addEventListener('click',e=>{
  let v=e.target.closest('[data-k]')?.dataset.k;if(!v)return
  run(async()=>{let [k,id]=v.split(':');if(k==='reload')return location.reload()
+ if(k==='board')return tripBoard(activeTrip)
+ if(k==='fromTrip')return start(id==='pay'?'expense':id,null,id==='pay',activeTrip)
  if(k==='ledger'){
  const rows=s.items.filter(a=>financeTypes.includes(a.type))
  const monthly=rows.filter(a=>a.status==='已通过'&&a.data.date?.startsWith(s.day.slice(0,7)))
@@ -2292,7 +2358,7 @@ document.addEventListener('click',e=>{
  if(confirm((k==='grant'?'批准访问':'撤销访问')+' · '+person.name+' ('+id+')？')){
  s=await req({op:'access',target:id,name:person.name,allow:k==='grant'});members()
  }return}
- if(k==='other')return start(id,null,true);if(k==='start')return start(id)
+ if(k==='other')return start(id,null,true,$('#m-trip')?.value||'');if(k==='start')return start(id)
  if(k==='redo'){let old=s.items.find(a=>a.id===id);return start(old.type,old)}
  if(k==='detail')return detail(id)
  if(['pass','reject','withdraw'].includes(k)){
@@ -2305,6 +2371,7 @@ document.addEventListener('click',e=>{
 })
 document.addEventListener('change',e=>{
  let el=e.target;if(el.id==='switch')return run(async()=>{demoUser=el.value;s=await req({op:'read'});show('home')})
+ if(el.id==='boardTrip')return run(()=>tripBoard(el.value))
  if(el.id==='day'&&el.value)return plan(el.value)
  checkPath()
 })
@@ -2316,7 +2383,10 @@ async function photo(file){
 }
 document.addEventListener('submit',e=>{e.preventDefault();run(async()=>{
  let f=e.target,p=dataOf(f);if(f.id==='schedule'){s=await req({...p,op:'schedule',rev:s.rev});plan(p.day);toast('排班已更新');return}
- if(selected==='expense')p.tripId=s.tripRows?.find(t=>t.name===p.trip)?.id||'';let image=await photo($('#file').files[0]);let id=f.dataset.id||crypto.randomUUID();f.dataset.id=id;s=await req({op:'create',data:p,type:selected,rev:s.rev,day:s.day,id,parent,image});await detail(id);toast('已送到 '+display(curr(s.items.find(x=>x.id===id)).id)+' 的待办')
+ if($('#newTrip')){
+ if(p.tripId==='general'){p.tripId='';p.trip=''}
+ else{const t=s.tripRows.find(x=>x.id===p.tripId);if(!t)throw Error('请选择团期');p.trip=t.name}
+ }let image=await photo($('#file').files[0]);let id=f.dataset.id||crypto.randomUUID();f.dataset.id=id;s=await req({op:'create',data:p,type:selected,rev:s.rev,day:s.day,id,parent,image});await detail(id);toast('已送到 '+display(curr(s.items.find(x=>x.id===id)).id)+' 的待办')
 })})
 boot()
 })();</script></body></html>
