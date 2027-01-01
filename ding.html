@@ -2205,7 +2205,7 @@ function show(dest,body){
  let intro=s.demo?'<div class="row demo"><span>模拟体验 · 不写入原账</span><select id="switch" aria-label="模拟身份">'+s.users.map(a=>'<option value="'+a.id+'" '+(s.me===a.id?'selected':'')+'>模拟成员 '+display(a.id)+'</option>').join('')+'</select></div>':''
  if(dest==='home')body='<div class="hero"><small>'+s.day+'　/　眉山 · 乐山</small><div class="row"><div><strong>'+q.length+'</strong>　待我审批</div>'+btn('inbox','查看待办 →')+'</div><small>财务轮值　'+display(r.finance)+'　　 当月审批　'+display(r.approve)+'</small></div><h2>财务办理</h2><div class="grid">'+buttons()+btn('ledger','<span class="icon">▤</span>财务看板<small>团期结余 · 凭证查询</small>','tile')+'</div><h2>最近动态</h2>'+cards(s.items.slice(0,4))
  if(dest==='mine'||dest==='inbox')body='<h1 class="bar">'+(dest==='mine'?'我发起的':'待我审批')+'</h1>'+cards(dest==='mine'?s.items.filter(a=>a.owner===s.me):q)+(dest==='inbox'?'<h2>我已处理</h2>'+cards(s.items.filter(a=>a.history.slice(1).some(h=>h.u===s.me)&&a.owner!==s.me)):'')
- if(dest==='home'&&s.candidates?.length>1)body+='<h2>成员访问授权</h2>'+s.candidates.filter(a=>a.id!==s.me).map(a=>'<div class="panel row">'+html(a.name)+' · '+html(a.id)+ (s.users.some(b=>b.id===a.id)?btn('deny:'+a.id,'撤销访问'):btn('grant:'+a.id,'批准访问'))+'</div>').join('')
+ if(dest==='home'&&s.candidates)body+='<div class="panel row"><b>财务成员 · '+s.users.length+' / 4</b>'+btn('members','管理授权','mini')+'</div>'
  root.innerHTML=intro+body;window.scrollTo(0,0)
 }
 const bar=t=>'<div class="bar"><h1>'+t+'</h1>'+btn('home','返回财务首页','back')+'</div>'
@@ -2254,6 +2254,12 @@ async function detail(id){
  show('detail',bar(types[a.type][0])+'<div class="panel"><div class="row"><b>'+display(a.owner)+' · '+a.day+'</b><span class="tag">'+a.status+'</span></div><p class="hint">单号 '+html(a.id.slice(-10))+(a.parent?' · 原单 '+html(a.parent.slice(-10)):'')+'</p><dl>'+types[a.type][3].map(([k,n])=>f[k]?'<dt>'+n+'</dt><dd>'+html(f[k])+'</dd>':'').join('')+'</dl><div id="photo"></div></div><div class="panel"><b>审批进度</b>'+a.history.map(h=>'<div class="line">'+display(h.u)+' · '+html(h.label)+'<p>'+html(h.note)+'</p><small>'+fmt(h.now)+'</small></div>').join('')+(x?'<div class="route">'+a.steps.slice(a.at).map(v=>display(v.id)+' · '+v.label).join(' → ')+'</div>':'')+'</div>'+actions)
  if(a.receipt){let j=await req({op:'image',id});if($('#photo')&&j.img){let im=new Image();im.src=j.img;$('#photo').append(im)}}
 }
+let pendingMember
+function members(){
+ pendingMember=null
+ const person=id=>s.candidates.find(a=>a.id===id)
+ show('members',bar('财务成员授权')+'<div class="panel"><b>已批准 '+s.users.length+' / 4</b><p class="hint">仅填写本企业通讯录中的员工 UserID，保留开头的零。请核对钉钉返回的姓名后再批准。还需在应用可见范围中指定该成员。</p><label>员工 UserID<input id="lookupId" autocomplete="off" maxlength="100" placeholder="请勿填写手机号或登录密码"></label>'+btn('lookup','核验成员','primary full')+'<div id="found"></div></div><h2>当前成员</h2>'+s.users.map(a=>'<div class="panel row"><b>'+html(a.name)+'</b>'+(a.id===s.admin?'主管理员':btn('deny:'+a.id,'撤销访问','danger'))+'</div>').join('')+'<h2>最近授权记录</h2>'+(s.accessHistory||[]).map(a=>'<div class="panel">'+html(person(a.target)?.name||a.target)+' · '+(a.permitted?'已批准':'已撤销')+'<p class="hint">'+fmt(a.changed_at)+'</p></div>').join(''))
+}
 function plan(day=s.day){
  let r=roster(s,day),edit=s.admin===s.me
  show('plan',bar('财务审批设置')+'<form class="panel" id="schedule"><label>查看生效日期<input id="day" name="day" type="date" value="'+day+'" required></label><p class="hint">根据钉钉会议纪要按月指定财务、审批人和备岗，三人须不同。已提交申请保留原路径。</p><div class="fields">'+Object.entries(roles).map(([k,n])=>'<label>'+n+'<select required name="'+k+'" '+(edit?'':'disabled')+'><option value="">未排班</option>'+s.users.map(a=>'<option value="'+html(a.id)+'" '+(r[k]===a.id?'selected':'')+'>'+html(a.name)+'</option>').join('')+'</select></label>').join('')+'</div>'+(edit?'<br><label>排班依据<input name="ref" required maxlength="90" placeholder="会议编号或批准换班的记录"></label><button type="submit" class="primary full">保存本月安排</button>':'')+'</form>'+(edit?s.log.map(l=>'<div class="panel">'+html(l.ref)+'<p class="hint">'+fmt(l.now)+' · '+display(l.u)+' · 生效月 '+l.day.slice(0,7)+'</p>审批 '+display(l.m.approve)+' / 财务 '+display(l.m.finance)+'</div>').join(''):''))
@@ -2264,14 +2270,27 @@ document.addEventListener('click',e=>{
  run(async()=>{let [k,id]=v.split(':');if(k==='reload')return location.reload()
  if(k==='ledger'){
  const rows=s.items.filter(a=>financeTypes.includes(a.type))
+ const monthly=rows.filter(a=>a.status==='已通过'&&a.data.date?.startsWith(s.day.slice(0,7)))
  const trips=rows.filter(a=>a.type==='trip'&&a.status==='已通过')
  const cents=v=>Math.round(Number(v)*100)
  const total=trips.reduce((sum,a)=>sum+cents(a.data.income)-cents(a.data.refund)-cents(a.data.cost),0)
- show('ledger',bar('财务看板')+'<div class="hero"><small>本人可见的已通过团期 · '+trips.length+' 个</small><h2>结余 ¥ '+(total/100).toFixed(2)+'</h2><small>实收减退款及成本，未重复计入单笔收支。仅统计本应用记录。</small></div><h2>凭证查询</h2><p class="hint">打开单据查看凭证和审批过程。</p>'+cards(rows.filter(a=>a.receipt))+'<h2>全部财务记录</h2>'+cards(rows));return}
+ show('ledger',bar('财务看板')+'<div class="hero"><small>本人可见的已通过团期 · '+trips.length+' 个</small><h2>结余 ¥ '+(total/100).toFixed(2)+'</h2><small>实收减退款及成本，未重复计入单笔收支。仅统计本应用记录。</small></div><div class="panel"><b>'+s.day.slice(0,7)+' · 本人可见的已审批单据</b>'+[['收入登记','income'],['支出申请','expense']].map(([name,t])=>'<p class="row">'+name+'<b>¥ '+(monthly.filter(a=>a.type===t).reduce((sum,a)=>sum+cents(a.data.amount),0)/100).toFixed(2)+'</b></p>').join('')+'<small>按业务日期统计，审批通过不代表已付款。</small></div><h2>凭证查询</h2><p class="hint">打开单据查看凭证和审批过程。</p>'+cards(rows.filter(a=>a.receipt))+'<h2>全部财务记录</h2>'+cards(rows));return}
+ if(k==='members')return members()
+ if(k==='lookup'){
+ const target=$('#lookupId').value.trim()
+ pendingMember=null;$('#found').replaceChildren()
+ if(!/^[-a-zA-Z0-9_.]{1,100}$/.test(target))return toast('请填写有效的员工 UserID')
+ if(s.users.some(a=>a.id===target))return toast('此人已获授权')
+ const result=await req({op:'lookup',target})
+ if(result.id!==target||!result.name)throw Error('核验失败')
+ pendingMember=result
+ $('#found').innerHTML='<p>'+html(result.name)+' · '+html(result.id)+'</p>'+btn('grant:'+result.id,'批准访问','primary full')
+ return}
  if(k==='grant'||k==='deny'){
- const person=s.candidates.find(a=>a.id===id)
+ const person=k==='grant'?pendingMember:s.candidates.find(a=>a.id===id)
+ if(!person||person.id!==id)return toast('请重新核验')
  if(confirm((k==='grant'?'批准访问':'撤销访问')+' · '+person.name+' ('+id+')？')){
- s=await req({op:'access',target:id,allow:k==='grant'});show('home')
+ s=await req({op:'access',target:id,name:person.name,allow:k==='grant'});members()
  }return}
  if(k==='other')return start(id,null,true);if(k==='start')return start(id)
  if(k==='redo'){let old=s.items.find(a=>a.id===id);return start(old.type,old)}
